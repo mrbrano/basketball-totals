@@ -106,14 +106,14 @@ LEAGUE_CONFIG = {
     "euroleague": {
         "bbref_slug":      "euroleague",
         "sofa_id":         138,     # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  63971,   # 2024-25 ("24/25") confirmed via --discover-season
         "label":           "EuroLeague",
         "season_end_month": 5,
     },
     "eurocup": {
         "bbref_slug":      "eurocup",
         "sofa_id":         141,     # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  63672,   # 2024-25 confirmed via --discover-season
         "label":           "EuroCup",
         "season_end_month": 4,
     },
@@ -121,56 +121,56 @@ LEAGUE_CONFIG = {
     "acb": {
         "bbref_slug":      "spain-liga-acb",
         "sofa_id":         264,     # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  None,    # 403 on current RapidAPI plan — upgrade required
         "label":           "ACB",
         "season_end_month": 6,
     },
     "lba": {
         "bbref_slug":      "italy-basket-serie-a",
         "sofa_id":         262,     # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  64742,   # 2024-25 confirmed via --discover-season
         "label":           "LBA",
         "season_end_month": 6,
     },
     "bsl": {
         "bbref_slug":      "turkey-super-league",
         "sofa_id":         519,     # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  65808,   # 2024-25 confirmed via --discover-season
         "label":           "BSL",
         "season_end_month": 6,
     },
     "lnb": {
         "bbref_slug":      "france-lnb-pro-a",
         "sofa_id":         156,     # confirmed via --search-league (LNB Élite / Betclic Elite)
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  64004,   # 2024-25 confirmed via --discover-season
         "label":           "LNB Pro A",
         "season_end_month": 6,
     },
     "greece": {
         "bbref_slug":      "greek-basket-league",
         "sofa_id":         304,     # confirmed via --search-league (Stoiximan GBL)
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  64365,   # 2024-25 confirmed via --discover-season
         "label":           "Greek Basket League",
         "season_end_month": 6,
     },
     "israel": {
         "bbref_slug":      "israel-super-league",
         "sofa_id":         1197,    # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  66111,   # 2024-25 confirmed via --discover-season
         "label":           "Israeli Premier League",
         "season_end_month": 5,
     },
     "aba": {
         "bbref_slug":      "aba-adriatic",
         "sofa_id":         235,     # confirmed via --search-league (AdmiralBet ABA League)
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  61743,   # 2024-25 confirmed via --discover-season
         "label":           "ABA League",
         "season_end_month": 5,
     },
     "vtb": {
         "bbref_slug":      "vtb-united",
         "sofa_id":         1438,    # confirmed via --search-league
-        "sofa_season_id":  None,    # run --discover-season
+        "sofa_season_id":  64482,   # 2024-25 confirmed via --discover-season
         "label":           "VTB United League",
         "season_end_month": 5,
     },
@@ -441,9 +441,12 @@ def sofa_discover_season(sofa_id: int, target_year: int,
         print(f"    [debug] response keys: {list(data.keys())} | sample: {str(data)[:300]}")
         return None
 
+    short_yy   = f"{str(target_year-1)[-2:]}/{str(target_year)[-2:]}"   # "24/25"
+    long_yyyy  = f"{target_year-1}/{target_year}"                        # "2024/2025"
     for s in seasons:
         year_str = str(s.get("year", ""))
-        if str(target_year) in year_str or f"{target_year-1}/{target_year}" == year_str:
+        if (year_str == short_yy or year_str == long_yyyy
+                or str(target_year) == year_str):
             return int(s["id"])
 
     available = [(s.get("id"), s.get("year")) for s in seasons[:8]]
