@@ -111,7 +111,7 @@ LEAGUE_CONFIG = {
     "lba": {
         "bbref_slug":      "italy-basket-serie-a",
         "sofa_id":         262,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  79529,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "LBA (Italy)",
         "season_end_month": 6,
@@ -120,7 +120,7 @@ LEAGUE_CONFIG = {
     "bsl": {
         "bbref_slug":      "turkey-super-league",
         "sofa_id":         519,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  81036,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "BSL (Turkey)",
         "season_end_month": 6,
@@ -129,7 +129,7 @@ LEAGUE_CONFIG = {
     "lnb": {
         "bbref_slug":      "france-lnb-pro-a",
         "sofa_id":         156,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  79100,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "LNB Pro A (France)",
         "season_end_month": 6,
@@ -138,7 +138,7 @@ LEAGUE_CONFIG = {
     "greece": {
         "bbref_slug":      "greek-basket-league",
         "sofa_id":         304,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  83421,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "GBL (Greece)",
         "season_end_month": 6,
@@ -147,7 +147,7 @@ LEAGUE_CONFIG = {
     "israel": {
         "bbref_slug":      "israel-super-league",
         "sofa_id":         1197,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  81980,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "Premier League (Israel)",
         "season_end_month": 6,
@@ -156,7 +156,7 @@ LEAGUE_CONFIG = {
     "aba": {
         "bbref_slug":      "aba-adriatic",
         "sofa_id":         235,
-        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "sofa_season_id":  80150,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
         "label":           "ABA League (Adriatic)",
         "season_end_month": 6,
