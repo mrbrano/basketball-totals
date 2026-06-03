@@ -20,50 +20,64 @@ Supported leagues (all 40-minute FIBA-rules games unless noted)
 Two sources, each doing what it is good at:
 
   Basketball-Reference  (no key needed)
-    Schedule: dates, team names, final scores, boxscore URLs
-    Box stats per game: FGA, FTA, TOV, OREB  (optional schema cols)
-    NOT available: per-quarter scores
+    Schedule: dates, team names — used for team-name normalisation only.
 
-  api-basketball.com  (free API key via rapidapi.com; ~100 req / day free)
-    Quarter scores: Q1 / Q2 / Q3 / Q4 per team  (required schema cols)
-    Sign up at https://rapidapi.com/api-basketball/api/api-basketball
+  Sofascore API  (RapidAPI: sofascore-api4 by elis-lab)
+    Everything else: quarter scores, full box stats, 3PT attempts.
+    https://rapidapi.com/elis-lab-elis-lab-default/api/sofascore-api4
 
-This script fetches both, merges on date + team names, and writes a CSV /
-parquet matching schema.ALL_COLS, ready to pass directly to TotalsEngine.
+    What it provides per game:
+      homeScore.period1/2/3/4     →  home_q1–q4        (required)
+      awayScore.period1/2/3/4     →  away_q1–q4        (required)
+      statistics: Field goals attempted   →  home/away_fga  (optional)
+      statistics: Free throws attempted   →  home/away_fta  (optional)
+      statistics: Turnovers               →  home/away_tov  (optional)
+      statistics: Offensive rebounds      →  home/away_oreb (optional)
+      statistics: 3-pointers attempted    →  home/away_3pr  (variance driver)
+
+  API cost:
+    Step 1 — discover season ID:   1 call per league
+    Step 2 — fetch all events:     1 call per page (~20 games/page)
+    Step 3 — fetch game stats:     1 call per game
+    EuroLeague full season:  ~1 + 14 + 270  =  ~285 calls
+    --no-stats skips step 3:       ~15 calls per league
 
 Usage
 -----
-  # List available leagues
+  # List supported leagues + their Sofascore IDs
   python fetch_games.py --list-leagues
 
-  # BBRef only (box stats, no quarter scores — engine can't train on this)
-  python fetch_games.py --league acb --season 2025 --bbref-only
-
-  # Full fetch with quarter scores (needs API key)
+  # Discover the correct season ID for a league before fetching
   export RAPIDAPI_KEY=your_key_here
+  python fetch_games.py --league euroleague --discover-season
+
+  # Full fetch (quarter scores + box stats + 3PT rate)
   python fetch_games.py --league acb --season 2025
 
-  # Fetch multiple leagues and combine into one training file
-  python fetch_games.py --league acb lba bsl --season 2025
+  # Multiple leagues combined into one training file
+  python fetch_games.py --league acb lba bsl lnb greece --season 2025
 
-  # Parquet output, custom cache dir
+  # Skip per-game stats calls (saves quota; quarters only)
+  python fetch_games.py --league acb --season 2025 --no-stats
+
+  # Parquet output
   python fetch_games.py --league euroleague --season 2025 --out-format parquet
 
 Season convention
 -----------------
-  Use the *ending* year of the season: 2024-25 → --season 2025.
-  This matches Basketball-Reference's convention for all international leagues.
+  Sofascore uses internal season IDs.  Run --discover-season once per league
+  to find the correct ID for the 2024-25 season, then pass it via
+  --sofa-season-id (or hardcode it in LEAGUE_CONFIG after discovery).
 
 Output
 ------
-  data/{league}_{season}.csv   (or .parquet with --out-format parquet)
-  data/combined_{season}.csv   (when fetching multiple leagues)
+  data/{league}_{season}.csv         individual league file
+  data/combined_*_{season}.csv       multi-league combined file
 
 Caching
 -------
   Every HTTP response is cached in --cache-dir (default: ./cache).
   Re-runs hit the network only for pages not yet cached.
-  Delete the cache dir to force a full re-fetch.
 """
 
 from __future__ import annotations
@@ -85,72 +99,85 @@ from bs4 import BeautifulSoup
 # ---------------------------------------------------------------------------
 
 LEAGUE_CONFIG = {
+    # sofa_id   : Sofascore unique-tournament ID
+    # sofa_season_id : Sofascore internal season ID for 2024-25
+    #                  Run --discover-season to find this for your target year.
     # ---- Pan-European club competitions ----
     "euroleague": {
-        "bbref_slug":        "euroleague",
-        "api_basketball_id": 120,
-        "label":             "EuroLeague",
-        "season_end_month":  5,   # finals in May
+        "bbref_slug":      "euroleague",
+        "sofa_id":         196,
+        "sofa_season_id":  63960,   # 2024-25
+        "label":           "EuroLeague",
+        "season_end_month": 5,
     },
     "eurocup": {
-        "bbref_slug":        "eurocup",
-        "api_basketball_id": 177,
-        "label":             "EuroCup",
-        "season_end_month":  4,
+        "bbref_slug":      "eurocup",
+        "sofa_id":         197,
+        "sofa_season_id":  None,    # run --discover-season
+        "label":           "EuroCup",
+        "season_end_month": 4,
     },
-    # ---- National leagues (all active in May-June playoffs) ----
+    # ---- National leagues ----
     "acb": {
-        "bbref_slug":        "spain-liga-acb",
-        "api_basketball_id": 116,
-        "label":             "ACB",
-        "season_end_month":  6,   # Spanish finals in June
+        "bbref_slug":      "spain-liga-acb",
+        "sofa_id":         8,
+        "sofa_season_id":  None,
+        "label":           "ACB",
+        "season_end_month": 6,
     },
     "lba": {
-        "bbref_slug":        "italy-basket-serie-a",
-        "api_basketball_id": 135,
-        "label":             "LBA",
-        "season_end_month":  6,   # Italian finals in June
+        "bbref_slug":      "italy-basket-serie-a",
+        "sofa_id":         332,
+        "sofa_season_id":  None,
+        "label":           "LBA",
+        "season_end_month": 6,
     },
     "bsl": {
-        "bbref_slug":        "turkey-super-league",
-        "api_basketball_id": 123,
-        "label":             "BSL",
-        "season_end_month":  6,
+        "bbref_slug":      "turkey-super-league",
+        "sofa_id":         12,
+        "sofa_season_id":  None,
+        "label":           "BSL",
+        "season_end_month": 6,
     },
     "lnb": {
-        "bbref_slug":        "france-lnb-pro-a",
-        "api_basketball_id": 160,
-        "label":             "LNB Pro A",
-        "season_end_month":  6,
+        "bbref_slug":      "france-lnb-pro-a",
+        "sofa_id":         11,
+        "sofa_season_id":  None,
+        "label":           "LNB Pro A",
+        "season_end_month": 6,
     },
     "greece": {
-        "bbref_slug":        "greek-basket-league",
-        "api_basketball_id": 117,
-        "label":             "Greek Basket League",
-        "season_end_month":  6,
+        "bbref_slug":      "greek-basket-league",
+        "sofa_id":         188,
+        "sofa_season_id":  None,
+        "label":           "Greek Basket League",
+        "season_end_month": 6,
     },
     "israel": {
-        "bbref_slug":        "israel-super-league",
-        "api_basketball_id": 157,
-        "label":             "Israeli Premier League",
-        "season_end_month":  5,
+        "bbref_slug":      "israel-super-league",
+        "sofa_id":         202,
+        "sofa_season_id":  None,
+        "label":           "Israeli Premier League",
+        "season_end_month": 5,
     },
     "aba": {
-        "bbref_slug":        "aba-adriatic",
-        "api_basketball_id": 161,
-        "label":             "ABA League",
-        "season_end_month":  5,
+        "bbref_slug":      "aba-adriatic",
+        "sofa_id":         200,
+        "sofa_season_id":  None,
+        "label":           "ABA League",
+        "season_end_month": 5,
     },
     "vtb": {
-        "bbref_slug":        "vtb-united",
-        "api_basketball_id": 169,
-        "label":             "VTB United League",
-        "season_end_month":  5,
+        "bbref_slug":      "vtb-united",
+        "sofa_id":         208,
+        "sofa_season_id":  None,
+        "label":           "VTB United League",
+        "season_end_month": 5,
     },
 }
 
-BASE_BBR = "https://www.basketball-reference.com"
-BASE_API = "https://api-basketball.p.rapidapi.com"
+BASE_BBR  = "https://www.basketball-reference.com"
+BASE_SOFA = "https://sofascore-api4.p.rapidapi.com"
 
 # ---------------------------------------------------------------------------
 # HTTP helpers
@@ -358,75 +385,234 @@ def fetch_bbref_season(league_slug: str, season: int,
 # api-basketball.com quarter-score fetcher
 # ---------------------------------------------------------------------------
 
-def fetch_api_basketball_season(league_id: int, season: int,
-                                 api_key: str, cache_dir: Path) -> pd.DataFrame:
-    """
-    Fetch all games for a season from api-basketball.com and return a
-    DataFrame with per-quarter scores.
-
-    Free tier: ~100 requests / day.  A full EuroLeague season (~270 games)
-    fits in 3 days of free quota, or buy 1 month of the cheapest paid tier.
-
-    Required columns returned:
-        date, home_team, away_team, neutral,
-        home_q1, home_q2, home_q3, home_q4,
-        away_q1, away_q2, away_q3, away_q4
-    """
-    if not api_key:
-        raise ValueError(
-            "api-basketball.com API key required.\n"
-            "  1. Sign up at https://rapidapi.com/api-basketball/api/api-basketball\n"
-            "  2. Export RAPIDAPI_KEY=<your_key> before running this script."
-        )
-
-    headers = {
+def _sofa_headers(api_key: str) -> dict:
+    return {
         "X-RapidAPI-Key":  api_key,
-        "X-RapidAPI-Host": "api-basketball.p.rapidapi.com",
+        "X-RapidAPI-Host": "sofascore-api4.p.rapidapi.com",
     }
 
-    print(f"[api-basketball] Fetching league {league_id}, season {season}...")
+
+def _require_key(api_key: str) -> None:
+    if not api_key:
+        raise ValueError(
+            "Sofascore API key required.\n"
+            "  Subscribe at: https://rapidapi.com/elis-lab-elis-lab-default/api/sofascore-api4\n"
+            "  Then: export RAPIDAPI_KEY=<your_key>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Sofascore — season discovery
+# ---------------------------------------------------------------------------
+
+def sofa_discover_season(sofa_id: int, target_year: int,
+                          api_key: str, cache_dir: Path) -> int | None:
+    """
+    Find the Sofascore internal season_id for a given end-year.
+
+    Endpoint: GET /api/v1/unique-tournament/{id}/seasons
+    Returns the season_id whose year label contains target_year, or None.
+    """
     data = _get(
-        f"{BASE_API}/games",
+        f"{BASE_SOFA}/unique-tournament/{sofa_id}/seasons",
         cache_dir,
-        params={"league": str(league_id), "season": str(season)},
-        extra_headers=headers,
+        extra_headers=_sofa_headers(api_key),
         delay=1.0,
     )
-
     if isinstance(data, str):
-        raise ValueError(f"API returned non-JSON: {data[:200]}")
+        return None
+    for s in data.get("seasons", []):
+        # Season year field is like "2024/2025" or "2024-25"
+        year_str = str(s.get("year", ""))
+        if str(target_year) in year_str or str(target_year - 1) + "/" + str(target_year) == year_str:
+            return int(s["id"])
+    return None
 
-    games = data.get("response", [])
-    print(f"  {len(games)} games in API response.")
+
+# ---------------------------------------------------------------------------
+# Sofascore — per-game statistics parsing
+# ---------------------------------------------------------------------------
+
+def _parse_sofa_stat(items: list[dict], name: str) -> int | None:
+    """
+    Find a stat by display name in a Sofascore statisticsItems list.
+    Values come as "30/66" (made/attempted), plain "10", or None.
+    Returns the attempted figure for shooting stats, raw int for counting stats.
+    """
+    for item in items:
+        if name.lower() in item.get("name", "").lower():
+            for side in ("home", "away"):
+                pass   # handled by caller per side
+            return item   # return full item; caller extracts home/away
+    return None
+
+
+def _sofa_stat_value(items: list[dict], name: str, side: str) -> int:
+    """Extract home or away value for a named stat. Handles 'made/attempted' format."""
+    for item in items:
+        if name.lower() in item.get("name", "").lower():
+            raw = str(item.get(side, "0") or "0")
+            # "30/66" → take attempted (second number); plain "10" → 10
+            parts = raw.split("/")
+            try:
+                return int(parts[-1])   # last part = attempted for shooting stats
+            except ValueError:
+                return 0
+    return 0
+
+
+def _sofa_stat_made(items: list[dict], name: str, side: str) -> int:
+    """Extract the made figure from a 'made/attempted' stat."""
+    for item in items:
+        if name.lower() in item.get("name", "").lower():
+            raw = str(item.get(side, "0") or "0")
+            parts = raw.split("/")
+            try:
+                return int(parts[0])
+            except ValueError:
+                return 0
+    return 0
+
+
+def sofa_fetch_game_stats(event_id: int, api_key: str, cache_dir: Path) -> dict:
+    """
+    Fetch per-game team statistics from Sofascore.
+
+    Endpoint: GET /api/v1/event/{id}/statistics
+
+    Maps to bball_totals schema:
+        FGA   ← "Field goals"         attempted figure (e.g. "30/66" → 66)
+        FTA   ← "Free throws"         attempted figure
+        TOV   ← "Turnovers"           raw count
+        OREB  ← "Offensive rebounds"  raw count
+        3PA   ← "3-pointers"          attempted figure → used for 3PT rate
+
+    Returns dict with home_fga, home_fta, home_tov, home_oreb, home_3pr,
+                         away_fga, away_fta, away_tov, away_oreb, away_3pr
+    """
+    data = _get(
+        f"{BASE_SOFA}/event/{event_id}/statistics",
+        cache_dir,
+        extra_headers=_sofa_headers(api_key),
+        delay=0.8,
+    )
+    if isinstance(data, str):
+        return {}
+
+    # Sofascore nests stats as: statistics[period].groups[].statisticsItems[]
+    # We want period "ALL" (full game totals)
+    all_items: list[dict] = []
+    for period_block in data.get("statistics", []):
+        if str(period_block.get("period", "")).upper() == "ALL":
+            for group in period_block.get("groups", []):
+                all_items.extend(group.get("statisticsItems", []))
+            break
+
+    if not all_items:
+        return {}
+
+    result = {}
+    for side in ("home", "away"):
+        fga = _sofa_stat_value(all_items, "Field goals",        side)
+        fta = _sofa_stat_value(all_items, "Free throws",        side)
+        tpa = _sofa_stat_value(all_items, "3-pointers",         side)
+        tov = _sofa_stat_value(all_items, "Turnovers",          side)
+        orb = _sofa_stat_value(all_items, "Offensive rebounds", side)
+
+        result[f"{side}_fga"]  = fga
+        result[f"{side}_fta"]  = fta
+        result[f"{side}_tov"]  = tov
+        result[f"{side}_oreb"] = orb
+        # 3PT attempt rate → engine.project(home_3pr=..., away_3pr=...)
+        result[f"{side}_3pr"]  = round(tpa / fga, 4) if fga > 0 else 0.35
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Sofascore — season event fetch
+# ---------------------------------------------------------------------------
+
+def sofa_fetch_season(sofa_id: int, season_id: int,
+                       api_key: str, cache_dir: Path,
+                       fetch_stats: bool = True) -> pd.DataFrame:
+    """
+    Fetch all finished games for one season from Sofascore.
+
+    Endpoint 1: GET /api/v1/unique-tournament/{id}/season/{sid}/events/last/{page}
+      Paginated — Sofascore returns ~20 events per page.
+      Returns: quarter scores, team names, timestamps.
+
+    Endpoint 2: GET /api/v1/event/{event_id}/statistics
+      One call per game — returns FGA, FTA, TOV, OREB, 3PA per team.
+      Skip with fetch_stats=False to conserve quota.
+
+    Columns returned:
+        sofa_event_id                        internal ID (dropped before saving)
+        date, home_team, away_team, neutral
+        home_q1..q4, away_q1..q4            required schema cols
+        home/away_fga/fta/tov/oreb          optional schema cols
+        home_3pr, away_3pr                  3PT rate for variance driver
+    """
+    _require_key(api_key)
+
+    all_events: list[dict] = []
+    page = 0
+    while True:
+        url = (f"{BASE_SOFA}/unique-tournament/{sofa_id}"
+               f"/season/{season_id}/events/last/{page}")
+        data = _get(url, cache_dir, extra_headers=_sofa_headers(api_key), delay=1.0)
+        if isinstance(data, str):
+            break
+        events = data.get("events", [])
+        all_events.extend(events)
+        print(f"  Page {page}: {len(events)} events (total so far: {len(all_events)})")
+        if not data.get("hasNextPage", False):
+            break
+        page += 1
+
+    # Filter to finished games with all four quarter scores
+    finished = [
+        e for e in all_events
+        if e.get("status", {}).get("type") == "finished"
+        and e.get("homeScore", {}).get("period1") is not None
+        and e.get("homeScore", {}).get("period4") is not None
+    ]
+    print(f"  {len(finished)} finished games with quarter data (of {len(all_events)} total).")
 
     rows = []
-    for g in games:
-        scores = g.get("scores", {})
-        h = scores.get("home", {})
-        a = scores.get("away", {})
+    for i, e in enumerate(finished):
+        hs = e.get("homeScore", {})
+        as_ = e.get("awayScore", {})
+        event_id  = e.get("id")
+        timestamp = e.get("startTimestamp", 0)
 
-        # Skip games without quarter data
-        if not h.get("quarter_1") and not h.get("quarter_1") == 0:
-            continue
+        row = {
+            "sofa_event_id": event_id,
+            "date":          pd.Timestamp(timestamp, unit="s"),
+            "home_team":     e.get("homeTeam", {}).get("name", ""),
+            "away_team":     e.get("awayTeam", {}).get("name", ""),
+            "neutral":       0,
+            "home_q1":       int(hs.get("period1") or 0),
+            "home_q2":       int(hs.get("period2") or 0),
+            "home_q3":       int(hs.get("period3") or 0),
+            "home_q4":       int(hs.get("period4") or 0),
+            "away_q1":       int(as_.get("period1") or 0),
+            "away_q2":       int(as_.get("period2") or 0),
+            "away_q3":       int(as_.get("period3") or 0),
+            "away_q4":       int(as_.get("period4") or 0),
+        }
 
-        date_str = g.get("date", "")[:10]   # "YYYY-MM-DD"
-        home_name = g.get("teams", {}).get("home", {}).get("name", "")
-        away_name = g.get("teams", {}).get("away", {}).get("name", "")
+        if fetch_stats and event_id:
+            print(f"  [{i+1}/{len(finished)}] stats for event {event_id}",
+                  end="\r", flush=True)
+            stats = sofa_fetch_game_stats(event_id, api_key, cache_dir)
+            row.update(stats)
 
-        rows.append({
-            "date":      pd.Timestamp(date_str),
-            "home_team": home_name,
-            "away_team": away_name,
-            "neutral":   0,
-            "home_q1":   int(h.get("quarter_1") or 0),
-            "home_q2":   int(h.get("quarter_2") or 0),
-            "home_q3":   int(h.get("quarter_3") or 0),
-            "home_q4":   int(h.get("quarter_4") or 0),
-            "away_q1":   int(a.get("quarter_1") or 0),
-            "away_q2":   int(a.get("quarter_2") or 0),
-            "away_q3":   int(a.get("quarter_3") or 0),
-            "away_q4":   int(a.get("quarter_4") or 0),
-        })
+        rows.append(row)
+
+    if fetch_stats:
+        print()  # newline after \r progress
 
     return pd.DataFrame(rows)
 
@@ -533,43 +719,79 @@ def _match_name(query: str, index: dict[str, str]) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Merge BBRef + api-basketball
+# Finalise API DataFrame → schema-ready
 # ---------------------------------------------------------------------------
+
+def finalise_api_df(api: pd.DataFrame) -> pd.DataFrame:
+    """
+    The API now supplies everything: quarter scores, box stats, and 3PT rate.
+    BBRef is still fetched for team-name cross-validation and as a fallback
+    for box stats when the stats endpoint returns nothing, but this function
+    assembles the schema-ready frame directly from the API data.
+
+    Columns in → columns out
+    -------------------------
+    api_game_id                         dropped (internal join key)
+    date, home_team, away_team          kept as-is
+    neutral                             kept
+    home_q1..q4, away_q1..q4           required schema cols
+    home/away_fga/fta/tov/oreb         optional schema cols
+    home_3pr, away_3pr                  stored in extra cols for engine.project()
+                                        (NOT in schema but saved alongside)
+    """
+    df = api.copy()
+    df = df.sort_values("date").reset_index(drop=True)
+    df.insert(0, "game_id", [f"G{i:04d}" for i in range(len(df))])
+    df.insert(2, "league", "")   # filled by caller
+    # Drop internal API id — not part of bball_totals schema
+    df = df.drop(columns=["api_game_id"], errors="ignore")
+    return df
+
 
 def merge_sources(bbref: pd.DataFrame, api: pd.DataFrame) -> pd.DataFrame:
     """
-    Join on date + normalised team names.
+    Merge BBRef and API data.
 
-    BBRef is the authority for box stats; api-basketball is the authority for
-    quarter scores and team-name spelling (since it has fewer encoding issues).
+    The API is now the primary source for everything (quarters, box stats,
+    3PT rate).  BBRef is used only to:
+      1. Fill box stats when the API statistics endpoint returned nothing.
+      2. Cross-validate team names (BBRef has cleaner unicode for European names).
+
+    If fetch_stats=True was used in fetch_api_basketball_season, most rows will
+    already have box stats from the API and BBRef filling is skipped.
     """
-    # Build name index from BBRef
+    if bbref.empty:
+        return finalise_api_df(api)
+
     all_names = list(set(bbref.home_team.tolist() + bbref.away_team.tolist()))
     name_idx = _build_name_index(all_names)
 
-    merged_rows = []
+    rows = []
     unmatched = 0
 
     for _, ag in api.iterrows():
-        # Find BBRef rows for the same date
-        date_mask = (bbref["date"].dt.date == ag["date"].date())
-        candidates = bbref[date_mask]
-        if candidates.empty:
-            unmatched += 1
-            continue
-
-        # Match team names
+        # Canonical team names: prefer BBRef spelling for unicode correctness
         api_home = _match_name(ag.home_team, name_idx) or ag.home_team
         api_away = _match_name(ag.away_team, name_idx) or ag.away_team
 
-        bbr_match = candidates[
-            (candidates.home_team.apply(_normalise) == _normalise(api_home)) |
-            (candidates.home_team.apply(_normalise) == _normalise(ag.home_team))
-        ]
+        # BBRef fallback for box stats (only needed if API stats call failed)
+        box = pd.Series(dtype=object)
+        if bbref is not None and not bbref.empty:
+            date_mask = bbref["date"].dt.date == ag["date"].date()
+            candidates = bbref[date_mask]
+            bbr_match = candidates[
+                candidates.home_team.apply(_normalise) == _normalise(api_home)
+            ]
+            if not bbr_match.empty:
+                box = bbr_match.iloc[0]
 
-        box = bbr_match.iloc[0] if not bbr_match.empty else pd.Series(dtype=object)
+        def _api_or_bbref(api_col, bbr_col):
+            v = ag.get(api_col)
+            if v is not None and v != 0:
+                return v
+            return box.get(bbr_col) if not box.empty else None
 
-        merged_rows.append({
+        rows.append({
             "date":       ag.date,
             "home_team":  api_home,
             "away_team":  api_away,
@@ -582,23 +804,27 @@ def merge_sources(bbref: pd.DataFrame, api: pd.DataFrame) -> pd.DataFrame:
             "away_q2":    ag.away_q2,
             "away_q3":    ag.away_q3,
             "away_q4":    ag.away_q4,
-            "home_fga":   box.get("home_fga") if not box.empty else None,
-            "home_fta":   box.get("home_fta") if not box.empty else None,
-            "home_tov":   box.get("home_tov") if not box.empty else None,
-            "home_oreb":  box.get("home_oreb") if not box.empty else None,
-            "away_fga":   box.get("away_fga") if not box.empty else None,
-            "away_fta":   box.get("away_fta") if not box.empty else None,
-            "away_tov":   box.get("away_tov") if not box.empty else None,
-            "away_oreb":  box.get("away_oreb") if not box.empty else None,
+            # Box stats: API first, BBRef as fallback
+            "home_fga":   _api_or_bbref("home_fga",  "home_fga"),
+            "home_fta":   _api_or_bbref("home_fta",  "home_fta"),
+            "home_tov":   _api_or_bbref("home_tov",  "home_tov"),
+            "home_oreb":  _api_or_bbref("home_oreb", "home_oreb"),
+            "away_fga":   _api_or_bbref("away_fga",  "away_fga"),
+            "away_fta":   _api_or_bbref("away_fta",  "away_fta"),
+            "away_tov":   _api_or_bbref("away_tov",  "away_tov"),
+            "away_oreb":  _api_or_bbref("away_oreb", "away_oreb"),
+            # 3PT rate — extra col, not in schema but used by engine.project()
+            "home_3pr":   ag.get("home_3pr", 0.35),
+            "away_3pr":   ag.get("away_3pr", 0.35),
         })
 
     if unmatched:
-        print(f"  Warning: {unmatched} api-basketball games had no matching BBRef date.")
+        print(f"  Warning: {unmatched} API games had no BBRef match for name correction.")
 
-    df = pd.DataFrame(merged_rows)
+    df = pd.DataFrame(rows)
     df = df.sort_values("date").reset_index(drop=True)
     df.insert(0, "game_id", [f"G{i:04d}" for i in range(len(df))])
-    df.insert(2, "league", "")   # filled below by caller
+    df.insert(2, "league", "")
     return df
 
 
@@ -621,13 +847,22 @@ def parse_args():
     p.add_argument("--bbref-only", action="store_true",
                    help="Fetch BBRef box stats only (no quarter scores).")
     p.add_argument("--out-format", default="csv", choices=["csv", "parquet"])
+    p.add_argument("--no-stats", action="store_true",
+                   help="Skip per-game statistics (saves ~N API calls). "
+                        "Disables box stats and 3PT variance driver.")
+    p.add_argument("--discover-season", action="store_true",
+                   help="Print the Sofascore season ID for --league/--season and exit.")
+    p.add_argument("--sofa-season-id", type=int, default=None,
+                   help="Override the Sofascore season ID (use after --discover-season).")
     p.add_argument("--out-dir",    default="data")
     p.add_argument("--cache-dir",  default="cache")
     return p.parse_args()
 
 
 def _fetch_one_league(league_key: str, season: int, api_key: str,
-                      bbref_only: bool, cache_dir: Path) -> pd.DataFrame | None:
+                      bbref_only: bool, fetch_stats: bool,
+                      cache_dir: Path,
+                      sofa_season_id_override: int | None = None) -> pd.DataFrame | None:
     """Fetch a single league and return a merged DataFrame (or None on error)."""
     cfg = LEAGUE_CONFIG[league_key]
     print(f"\n{'='*60}")
@@ -635,18 +870,32 @@ def _fetch_one_league(league_key: str, season: int, api_key: str,
     print(f"{'='*60}")
 
     bbref_df = fetch_bbref_season(cfg["bbref_slug"], season, cache_dir)
-    print(f"BBRef: {len(bbref_df)} games with box stats.")
+    print(f"BBRef: {len(bbref_df)} games (used for team-name normalisation).")
 
     if bbref_only:
         bbref_df["league"] = cfg["label"]
         return bbref_df
 
-    api_df = fetch_api_basketball_season(
-        cfg["api_basketball_id"], season, api_key, cache_dir)
-    print(f"api-basketball: {len(api_df)} games with quarter scores.")
+    # Resolve Sofascore season ID
+    season_id = cfg.get("sofa_season_id") or sofa_season_id_override
+    if not season_id:
+        print(f"  Discovering Sofascore season ID for {cfg['label']} {season}...")
+        season_id = sofa_discover_season(cfg["sofa_id"], season, api_key, cache_dir)
+        if not season_id:
+            raise ValueError(
+                f"Could not find Sofascore season ID for {cfg['label']} {season}.\n"
+                f"Run: python fetch_games.py --league {league_key} --discover-season"
+            )
+        print(f"  Found season_id={season_id}. Add to LEAGUE_CONFIG to skip this step.")
+
+    print(f"[Sofascore] Fetching {cfg['label']} season_id={season_id}...")
+    sofa_df = sofa_fetch_season(cfg["sofa_id"], season_id, api_key, cache_dir,
+                                fetch_stats=fetch_stats)
+    stats_note = "quarters + box stats + 3PT rate" if fetch_stats else "quarters only"
+    print(f"Sofascore: {len(sofa_df)} games ({stats_note}).")
 
     print("Merging sources...")
-    merged = merge_sources(bbref_df, api_df)
+    merged = merge_sources(bbref_df, sofa_df)
     merged["league"] = cfg["label"]
     print(f"Merged: {len(merged)} games.")
     return merged
@@ -656,14 +905,31 @@ def main():
     args = parse_args()
 
     if args.list_leagues:
-        print(f"\n{'Key':<12} {'Label':<28} {'api-basketball ID':<20} {'Playoffs end'}")
-        print("-" * 72)
+        print(f"\n{'Key':<12} {'Label':<28} {'Sofa ID':<10} {'Season ID (2024-25)':<22} {'Playoffs end'}")
+        print("-" * 80)
         for key, cfg in LEAGUE_CONFIG.items():
             month = cfg.get("season_end_month", "?")
             month_name = {1:"Jan",2:"Feb",3:"Mar",4:"Apr",5:"May",
                           6:"Jun",7:"Jul",8:"Aug"}.get(month, str(month))
-            print(f"{key:<12} {cfg['label']:<28} {cfg['api_basketball_id']:<20} {month_name}")
+            sid = cfg.get("sofa_season_id") or "run --discover-season"
+            print(f"{key:<12} {cfg['label']:<28} {cfg['sofa_id']:<10} {str(sid):<22} {month_name}")
         print()
+        return
+
+    if args.discover_season:
+        api_key = os.environ.get("RAPIDAPI_KEY", "")
+        _require_key(api_key)
+        cache_dir = Path(args.cache_dir)
+        cache_dir.mkdir(exist_ok=True)
+        for league_key in args.league:
+            cfg = LEAGUE_CONFIG[league_key]
+            print(f"Discovering season ID for {cfg['label']} {args.season}...")
+            sid = sofa_discover_season(cfg["sofa_id"], args.season, api_key, cache_dir)
+            if sid:
+                print(f"  → sofa_season_id = {sid}")
+                print(f"  Add to LEAGUE_CONFIG[\"{league_key}\"][\"sofa_season_id\"] = {sid}")
+            else:
+                print(f"  Not found. Check sofa_id={cfg['sofa_id']} is correct for {cfg['label']}.")
         return
 
     cache_dir = Path(args.cache_dir)
@@ -688,11 +954,14 @@ def main():
         print("\n(Run with --bbref-only to get box stats without a key.)")
         return
 
+    fetch_stats = not args.no_stats
+
     all_frames = []
     for league_key in args.league:
         try:
             df = _fetch_one_league(league_key, args.season, api_key,
-                                   args.bbref_only, cache_dir)
+                                   args.bbref_only, fetch_stats, cache_dir,
+                                   sofa_season_id_override=args.sofa_season_id)
             if df is not None and not df.empty:
                 all_frames.append(df)
                 # Save individual league file
