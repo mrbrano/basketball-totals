@@ -410,23 +410,63 @@ def sofa_discover_season(sofa_id: int, target_year: int,
     """
     Find the Sofascore internal season_id for a given end-year.
 
-    Endpoint: GET /api/v1/unique-tournament/{id}/seasons
+    Endpoint: GET /unique-tournament/{id}/seasons
     Returns the season_id whose year label contains target_year, or None.
+    Returns None (not raises) on 404 so the caller can report cleanly.
     """
-    data = _get(
-        f"{BASE_SOFA}/unique-tournament/{sofa_id}/seasons",
-        cache_dir,
-        extra_headers=_sofa_headers(api_key),
-        delay=1.0,
-    )
+    try:
+        data = _get(
+            f"{BASE_SOFA}/unique-tournament/{sofa_id}/seasons",
+            cache_dir,
+            extra_headers=_sofa_headers(api_key),
+            delay=1.0,
+        )
+    except Exception:
+        return None
+
     if isinstance(data, str):
         return None
     for s in data.get("seasons", []):
-        # Season year field is like "2024/2025" or "2024-25"
         year_str = str(s.get("year", ""))
-        if str(target_year) in year_str or str(target_year - 1) + "/" + str(target_year) == year_str:
+        if str(target_year) in year_str or f"{target_year-1}/{target_year}" == year_str:
             return int(s["id"])
     return None
+
+
+def sofa_search_tournament(query: str, api_key: str, cache_dir: Path) -> list[dict]:
+    """
+    Search Sofascore for a tournament by name.
+
+    Endpoint: GET /search?q={query}
+    Returns a list of matching unique tournaments with id, name, and sport.
+    Use this to find the correct sofa_id for a league.
+    """
+    try:
+        data = _get(
+            f"{BASE_SOFA}/search",
+            cache_dir,
+            params={"q": query},
+            extra_headers=_sofa_headers(api_key),
+            delay=1.0,
+        )
+    except Exception as e:
+        print(f"  Search error: {e}")
+        return []
+
+    if isinstance(data, str):
+        return []
+
+    results = []
+    for item in data.get("uniqueTournaments", []):
+        sport = item.get("category", {}).get("sport", {}).get("name", "")
+        if "basketball" in sport.lower() or not sport:
+            results.append({
+                "id":       item.get("id"),
+                "name":     item.get("name"),
+                "category": item.get("category", {}).get("name", ""),
+                "sport":    sport,
+            })
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -854,6 +894,8 @@ def parse_args():
                    help="Print the Sofascore season ID for --league/--season and exit.")
     p.add_argument("--sofa-season-id", type=int, default=None,
                    help="Override the Sofascore season ID (use after --discover-season).")
+    p.add_argument("--search-league", metavar="NAME",
+                   help="Search Sofascore for a league by name and print matching IDs.")
     p.add_argument("--out-dir",    default="data")
     p.add_argument("--cache-dir",  default="cache")
     return p.parse_args()
@@ -916,6 +958,23 @@ def main():
         print()
         return
 
+    if args.search_league:
+        api_key = os.environ.get("RAPIDAPI_KEY", "")
+        _require_key(api_key)
+        cache_dir = Path(args.cache_dir)
+        cache_dir.mkdir(exist_ok=True)
+        print(f"Searching Sofascore for: '{args.search_league}'...")
+        matches = sofa_search_tournament(args.search_league, api_key, cache_dir)
+        if matches:
+            print(f"\n{'ID':<8} {'Name':<35} {'Category'}")
+            print("-" * 65)
+            for m in matches:
+                print(f"{m['id']:<8} {m['name']:<35} {m['category']}")
+            print(f"\nUse the ID in LEAGUE_CONFIG[...]['sofa_id'] then re-run --discover-season.")
+        else:
+            print("No basketball results found. Try a shorter search term.")
+        return
+
     if args.discover_season:
         api_key = os.environ.get("RAPIDAPI_KEY", "")
         _require_key(api_key)
@@ -923,13 +982,14 @@ def main():
         cache_dir.mkdir(exist_ok=True)
         for league_key in args.league:
             cfg = LEAGUE_CONFIG[league_key]
-            print(f"Discovering season ID for {cfg['label']} {args.season}...")
+            print(f"Discovering season ID for {cfg['label']} (sofa_id={cfg['sofa_id']})...")
             sid = sofa_discover_season(cfg["sofa_id"], args.season, api_key, cache_dir)
             if sid:
-                print(f"  → sofa_season_id = {sid}")
-                print(f"  Add to LEAGUE_CONFIG[\"{league_key}\"][\"sofa_season_id\"] = {sid}")
+                print(f"  ✓ sofa_season_id = {sid}")
+                print(f"    Add to LEAGUE_CONFIG[\"{league_key}\"][\"sofa_season_id\"] = {sid}")
             else:
-                print(f"  Not found. Check sofa_id={cfg['sofa_id']} is correct for {cfg['label']}.")
+                print(f"  ✗ Not found — sofa_id={cfg['sofa_id']} may be wrong for {cfg['label']}.")
+                print(f"    Run: python fetch_games.py --search-league \"{cfg['label']}\"")
         return
 
     cache_dir = Path(args.cache_dir)
