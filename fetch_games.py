@@ -105,14 +105,14 @@ LEAGUE_CONFIG = {
     # ---- Pan-European club competitions ----
     "euroleague": {
         "bbref_slug":      "euroleague",
-        "sofa_id":         196,
-        "sofa_season_id":  63960,   # 2024-25
+        "sofa_id":         138,     # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "EuroLeague",
         "season_end_month": 5,
     },
     "eurocup": {
         "bbref_slug":      "eurocup",
-        "sofa_id":         197,
+        "sofa_id":         141,     # confirmed via --search-league
         "sofa_season_id":  None,    # run --discover-season
         "label":           "EuroCup",
         "season_end_month": 4,
@@ -120,57 +120,57 @@ LEAGUE_CONFIG = {
     # ---- National leagues ----
     "acb": {
         "bbref_slug":      "spain-liga-acb",
-        "sofa_id":         8,
-        "sofa_season_id":  None,
+        "sofa_id":         264,     # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "ACB",
         "season_end_month": 6,
     },
     "lba": {
         "bbref_slug":      "italy-basket-serie-a",
-        "sofa_id":         332,
-        "sofa_season_id":  None,
+        "sofa_id":         262,     # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "LBA",
         "season_end_month": 6,
     },
     "bsl": {
         "bbref_slug":      "turkey-super-league",
-        "sofa_id":         12,
-        "sofa_season_id":  None,
+        "sofa_id":         519,     # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "BSL",
         "season_end_month": 6,
     },
     "lnb": {
         "bbref_slug":      "france-lnb-pro-a",
-        "sofa_id":         11,
-        "sofa_season_id":  None,
+        "sofa_id":         156,     # confirmed via --search-league (LNB Élite / Betclic Elite)
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "LNB Pro A",
         "season_end_month": 6,
     },
     "greece": {
         "bbref_slug":      "greek-basket-league",
-        "sofa_id":         188,
-        "sofa_season_id":  None,
+        "sofa_id":         304,     # confirmed via --search-league (Stoiximan GBL)
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "Greek Basket League",
         "season_end_month": 6,
     },
     "israel": {
         "bbref_slug":      "israel-super-league",
-        "sofa_id":         202,
-        "sofa_season_id":  None,
+        "sofa_id":         1197,    # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "Israeli Premier League",
         "season_end_month": 5,
     },
     "aba": {
         "bbref_slug":      "aba-adriatic",
-        "sofa_id":         200,
-        "sofa_season_id":  None,
+        "sofa_id":         235,     # confirmed via --search-league (AdmiralBet ABA League)
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "ABA League",
         "season_end_month": 5,
     },
     "vtb": {
         "bbref_slug":      "vtb-united",
-        "sofa_id":         208,
-        "sofa_season_id":  None,
+        "sofa_id":         1438,    # confirmed via --search-league
+        "sofa_season_id":  None,    # run --discover-season
         "label":           "VTB United League",
         "season_end_month": 5,
     },
@@ -414,22 +414,40 @@ def sofa_discover_season(sofa_id: int, target_year: int,
     Returns the season_id whose year label contains target_year, or None.
     Returns None (not raises) on 404 so the caller can report cleanly.
     """
-    try:
-        data = _get(
-            f"{BASE_SOFA}/unique-tournament/{sofa_id}/seasons",
-            cache_dir,
-            extra_headers=_sofa_headers(api_key),
-            delay=1.0,
-        )
-    except Exception:
+    # Try several path variants — RapidAPI wrappers sometimes differ from the
+    # canonical Sofascore path.
+    candidate_urls = [
+        f"{BASE_SOFA}/tournaments/{sofa_id}/seasons",
+        f"{BASE_SOFA}/unique-tournament/{sofa_id}/seasons",
+    ]
+
+    data = None
+    for url in candidate_urls:
+        try:
+            result = _get(url, cache_dir, extra_headers=_sofa_headers(api_key), delay=1.0)
+            if not isinstance(result, str):
+                data = result
+                print(f"    [debug] working path: {url}")
+                break
+            print(f"    [debug] {url} → HTML/text (skip)")
+        except Exception as exc:
+            print(f"    [debug] {url} → {exc}")
+
+    if data is None:
         return None
 
-    if isinstance(data, str):
+    seasons = data.get("seasons", [])
+    if not seasons:
+        print(f"    [debug] response keys: {list(data.keys())} | sample: {str(data)[:300]}")
         return None
-    for s in data.get("seasons", []):
+
+    for s in seasons:
         year_str = str(s.get("year", ""))
         if str(target_year) in year_str or f"{target_year-1}/{target_year}" == year_str:
             return int(s["id"])
+
+    available = [(s.get("id"), s.get("year")) for s in seasons[:8]]
+    print(f"    [debug] no match for year={target_year}. Available: {available}")
     return None
 
 
@@ -437,35 +455,56 @@ def sofa_search_tournament(query: str, api_key: str, cache_dir: Path) -> list[di
     """
     Search Sofascore for a tournament by name.
 
-    Endpoint: GET /search?q={query}
-    Returns a list of matching unique tournaments with id, name, and sport.
-    Use this to find the correct sofa_id for a league.
+    Tries both /search and /unique-tournament/search endpoints.
+    Prints the raw top-level keys on failure to help diagnose structure.
     """
-    try:
-        data = _get(
-            f"{BASE_SOFA}/search",
-            cache_dir,
-            params={"q": query},
-            extra_headers=_sofa_headers(api_key),
-            delay=1.0,
-        )
-    except Exception as e:
-        print(f"  Search error: {e}")
+    # Delete any cached result for this query so we always get a fresh response
+    safe = re.sub(r"[^a-z0-9_.-]", "_", f"{BASE_SOFA}/search".lower())[-180:]
+    safe += "_" + re.sub(r"[^a-z0-9]", "_", str(sorted({"q": query}.items())))
+    cached = cache_dir / (safe + ".json")
+    if cached.exists():
+        cached.unlink()
+
+    data = None
+    for endpoint in [f"{BASE_SOFA}/search", f"{BASE_SOFA}/tournaments/search"]:
+        try:
+            data = _get(endpoint, cache_dir,
+                        params={"q": query},
+                        extra_headers=_sofa_headers(api_key),
+                        delay=1.5)
+            if not isinstance(data, str) and data:
+                break
+        except Exception as e:
+            print(f"  {endpoint}: {e}")
+            continue
+
+    if not data or isinstance(data, str):
+        print(f"  Raw response: {str(data)[:300]}")
         return []
 
-    if isinstance(data, str):
-        return []
+    # Sofascore search returns: {"results": [{"type": "uniqueTournament", "entity": {...}}, ...]}
+    # Extract entity from each result; filter to basketball tournaments only.
+    raw_results = data.get("results", [])
+    entities: list[dict] = []
+    for r in raw_results:
+        if isinstance(r, dict):
+            entity = r.get("entity") or r   # fallback: item IS the entity
+            if entity.get("id") is not None:
+                entities.append((r.get("type", ""), entity))
 
     results = []
-    for item in data.get("uniqueTournaments", []):
-        sport = item.get("category", {}).get("sport", {}).get("name", "")
-        if "basketball" in sport.lower() or not sport:
-            results.append({
-                "id":       item.get("id"),
-                "name":     item.get("name"),
-                "category": item.get("category", {}).get("name", ""),
-                "sport":    sport,
-            })
+    for rtype, entity in entities:
+        cat = entity.get("category") or {}
+        sport = (cat.get("sport") or {}).get("name", "")
+        # Keep uniqueTournament entries; skip teams/players
+        if rtype and rtype not in ("uniqueTournament", "tournament"):
+            continue
+        results.append({
+            "id":       entity.get("id"),
+            "name":     entity.get("name", ""),
+            "category": cat.get("name", ""),
+            "sport":    sport,
+        })
     return results
 
 
@@ -599,8 +638,8 @@ def sofa_fetch_season(sofa_id: int, season_id: int,
     all_events: list[dict] = []
     page = 0
     while True:
-        url = (f"{BASE_SOFA}/unique-tournament/{sofa_id}"
-               f"/season/{season_id}/events/last/{page}")
+        url = (f"{BASE_SOFA}/tournaments/{sofa_id}"
+               f"/seasons/{season_id}/events/last/{page}")
         data = _get(url, cache_dir, extra_headers=_sofa_headers(api_key), delay=1.0)
         if isinstance(data, str):
             break
