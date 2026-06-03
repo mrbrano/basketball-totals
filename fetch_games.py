@@ -99,80 +99,106 @@ from bs4 import BeautifulSoup
 # ---------------------------------------------------------------------------
 
 LEAGUE_CONFIG = {
-    # sofa_id   : Sofascore unique-tournament ID
-    # sofa_season_id : Sofascore internal season ID for 2024-25
-    #                  Run --discover-season to find this for your target year.
-    # ---- Pan-European club competitions ----
-    "euroleague": {
-        "bbref_slug":      "euroleague",
-        "sofa_id":         138,     # confirmed via --search-league
-        "sofa_season_id":  63971,   # 2024-25 ("24/25") confirmed via --discover-season
-        "label":           "EuroLeague",
-        "season_end_month": 5,
-    },
-    "eurocup": {
-        "bbref_slug":      "eurocup",
-        "sofa_id":         141,     # confirmed via --search-league
-        "sofa_season_id":  63672,   # 2024-25 confirmed via --discover-season
-        "label":           "EuroCup",
-        "season_end_month": 4,
-    },
-    # ---- National leagues ----
-    "acb": {
-        "bbref_slug":      "spain-liga-acb",
-        "sofa_id":         264,     # confirmed via --search-league
-        "sofa_season_id":  None,    # 403 on current RapidAPI plan — upgrade required
-        "label":           "ACB",
-        "season_end_month": 6,
-    },
+    # active         : True = currently in season (playoffs/finals, June 2026).
+    #                  False = off-season; flip to True + update sofa_season_id
+    #                  when the new season starts (≈ October 2026).
+    # sofa_id        : Sofascore unique-tournament ID (confirmed via --search-league)
+    # sofa_season_id : Sofascore internal season ID — update each season via
+    #                  --discover-season.  None = blocked (403) on current API plan.
+    # season_note    : which season the current sofa_season_id belongs to.
+    #
+    # ---- Currently ACTIVE (June 2026 playoffs) ----
     "lba": {
         "bbref_slug":      "italy-basket-serie-a",
-        "sofa_id":         262,     # confirmed via --search-league
-        "sofa_season_id":  64742,   # 2024-25 confirmed via --discover-season
-        "label":           "LBA",
+        "sofa_id":         262,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "LBA (Italy)",
         "season_end_month": 6,
+        "active":          True,
     },
     "bsl": {
         "bbref_slug":      "turkey-super-league",
-        "sofa_id":         519,     # confirmed via --search-league
-        "sofa_season_id":  65808,   # 2024-25 confirmed via --discover-season
-        "label":           "BSL",
+        "sofa_id":         519,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "BSL (Turkey)",
         "season_end_month": 6,
+        "active":          True,
     },
     "lnb": {
         "bbref_slug":      "france-lnb-pro-a",
-        "sofa_id":         156,     # confirmed via --search-league (LNB Élite / Betclic Elite)
-        "sofa_season_id":  64004,   # 2024-25 confirmed via --discover-season
-        "label":           "LNB Pro A",
+        "sofa_id":         156,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "LNB Pro A (France)",
         "season_end_month": 6,
+        "active":          True,
     },
     "greece": {
         "bbref_slug":      "greek-basket-league",
-        "sofa_id":         304,     # confirmed via --search-league (Stoiximan GBL)
-        "sofa_season_id":  64365,   # 2024-25 confirmed via --discover-season
-        "label":           "Greek Basket League",
+        "sofa_id":         304,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "GBL (Greece)",
         "season_end_month": 6,
+        "active":          True,
     },
     "israel": {
         "bbref_slug":      "israel-super-league",
-        "sofa_id":         1197,    # confirmed via --search-league
-        "sofa_season_id":  66111,   # 2024-25 confirmed via --discover-season
-        "label":           "Israeli Premier League",
-        "season_end_month": 5,
+        "sofa_id":         1197,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "Premier League (Israel)",
+        "season_end_month": 6,
+        "active":          True,
     },
     "aba": {
         "bbref_slug":      "aba-adriatic",
-        "sofa_id":         235,     # confirmed via --search-league (AdmiralBet ABA League)
-        "sofa_season_id":  61743,   # 2024-25 confirmed via --discover-season
-        "label":           "ABA League",
+        "sofa_id":         235,
+        "sofa_season_id":  None,    # run: --discover-season --season 2026
+        "season_note":     "25/26",
+        "label":           "ABA League (Adriatic)",
+        "season_end_month": 6,
+        "active":          True,
+    },
+    # ---- OFF-SEASON (resume ≈ October 2026 — set active=True + re-discover) ----
+    "euroleague": {
+        "bbref_slug":      "euroleague",
+        "sofa_id":         138,
+        "sofa_season_id":  63971,   # 24/25 — update to 25/26 in Oct 2026
+        "season_note":     "24/25",
+        "label":           "EuroLeague",
         "season_end_month": 5,
+        "active":          False,
+    },
+    "eurocup": {
+        "bbref_slug":      "eurocup",
+        "sofa_id":         141,
+        "sofa_season_id":  63672,   # 24/25 — update to 25/26 in Oct 2026
+        "season_note":     "24/25",
+        "label":           "EuroCup",
+        "season_end_month": 4,
+        "active":          False,
     },
     "vtb": {
         "bbref_slug":      "vtb-united",
-        "sofa_id":         1438,    # confirmed via --search-league
-        "sofa_season_id":  64482,   # 2024-25 confirmed via --discover-season
+        "sofa_id":         1438,
+        "sofa_season_id":  64482,   # 24/25 — update to 25/26 in Oct 2026
+        "season_note":     "24/25",
         "label":           "VTB United League",
         "season_end_month": 5,
+        "active":          False,
+    },
+    # ---- BLOCKED on current RapidAPI plan (403) ----
+    "acb": {
+        "bbref_slug":      "spain-liga-acb",
+        "sofa_id":         264,
+        "sofa_season_id":  None,    # 403 Forbidden — RapidAPI plan upgrade required
+        "season_note":     None,
+        "label":           "ACB (Spain)",
+        "season_end_month": 6,
+        "active":          False,
     },
 }
 
@@ -919,11 +945,16 @@ def parse_args():
         description="Fetch European basketball game data into bball_totals schema.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--league", nargs="+", default=["euroleague"],
+    p.add_argument("--league", nargs="+", default=None,
                    metavar="LEAGUE",
-                   help="League key(s) to fetch. Use --list-leagues to see options.")
-    p.add_argument("--season", type=int, default=2025,
-                   help="Season end-year (2024-25 → 2025). Default: 2025")
+                   help="League key(s) to fetch. Defaults to all active leagues. "
+                        "Use --list-leagues to see options.")
+    p.add_argument("--season", type=int, default=2026,
+                   help="Season end-year (2025-26 → 2026). Default: 2026")
+    p.add_argument("--active-only", action="store_true", default=True,
+                   help="Only fetch leagues marked active=True in LEAGUE_CONFIG "
+                        "(default: True). Pass --no-active-only to include all.")
+    p.add_argument("--no-active-only", dest="active_only", action="store_false")
     p.add_argument("--list-leagues", action="store_true",
                    help="Print all supported leagues and exit.")
     p.add_argument("--bbref-only", action="store_true",
@@ -989,14 +1020,19 @@ def main():
     args = parse_args()
 
     if args.list_leagues:
-        print(f"\n{'Key':<12} {'Label':<28} {'Sofa ID':<10} {'Season ID (2024-25)':<22} {'Playoffs end'}")
-        print("-" * 80)
+        print(f"\n{'Key':<12} {'Label':<28} {'Status':<10} {'Sofa ID':<10} {'Season ID':<12} {'Season'}")
+        print("-" * 88)
         for key, cfg in LEAGUE_CONFIG.items():
-            month = cfg.get("season_end_month", "?")
-            month_name = {1:"Jan",2:"Feb",3:"Mar",4:"Apr",5:"May",
-                          6:"Jun",7:"Jul",8:"Aug"}.get(month, str(month))
-            sid = cfg.get("sofa_season_id") or "run --discover-season"
-            print(f"{key:<12} {cfg['label']:<28} {cfg['sofa_id']:<10} {str(sid):<22} {month_name}")
+            sid  = cfg.get("sofa_season_id") or "—"
+            note = cfg.get("season_note") or "—"
+            if not cfg.get("active"):
+                status = "403-blocked" if cfg.get("sofa_season_id") is None and not cfg.get("season_note") else "off-season"
+            else:
+                status = "ACTIVE"
+            print(f"{key:<12} {cfg['label']:<28} {status:<10} {cfg['sofa_id']:<10} {str(sid):<12} {note}")
+        print()
+        active_keys = [k for k, c in LEAGUE_CONFIG.items() if c.get("active")]
+        print(f"Active leagues: {active_keys}")
         print()
         return
 
@@ -1022,7 +1058,10 @@ def main():
         _require_key(api_key)
         cache_dir = Path(args.cache_dir)
         cache_dir.mkdir(exist_ok=True)
-        for league_key in args.league:
+        discover_keys = args.league if args.league else [
+            k for k, c in LEAGUE_CONFIG.items() if c.get("active")
+        ]
+        for league_key in discover_keys:
             cfg = LEAGUE_CONFIG[league_key]
             print(f"Discovering season ID for {cfg['label']} (sofa_id={cfg['sofa_id']})...")
             sid = sofa_discover_season(cfg["sofa_id"], args.season, api_key, cache_dir)
@@ -1039,8 +1078,22 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(exist_ok=True)
 
+    # Resolve league list
+    if args.league is None:
+        # Default: all active leagues
+        league_keys = [k for k, c in LEAGUE_CONFIG.items() if c.get("active")]
+        print(f"No --league specified. Using active leagues: {league_keys}")
+    else:
+        league_keys = args.league
+
+    if args.active_only and args.league is not None:
+        skipped = [k for k in league_keys if not LEAGUE_CONFIG.get(k, {}).get("active")]
+        if skipped:
+            print(f"Skipping off-season/blocked leagues (--active-only): {skipped}")
+            league_keys = [k for k in league_keys if LEAGUE_CONFIG.get(k, {}).get("active")]
+
     # Validate league keys
-    unknown = [l for l in args.league if l not in LEAGUE_CONFIG]
+    unknown = [l for l in league_keys if l not in LEAGUE_CONFIG]
     if unknown:
         print(f"Unknown league(s): {unknown}")
         print(f"Valid options: {list(LEAGUE_CONFIG.keys())}")
@@ -1059,7 +1112,7 @@ def main():
     fetch_stats = not args.no_stats
 
     all_frames = []
-    for league_key in args.league:
+    for league_key in league_keys:
         try:
             df = _fetch_one_league(league_key, args.season, api_key,
                                    args.bbref_only, fetch_stats, cache_dir,
@@ -1081,7 +1134,7 @@ def main():
         combined = combined.sort_values("date").reset_index(drop=True)
         combined["game_id"] = [f"G{i:05d}" for i in range(len(combined))]
 
-        stem = "combined_" + "_".join(args.league) + f"_{args.season}"
+        stem = "combined_" + "_".join(league_keys) + f"_{args.season}"
         if args.bbref_only:
             stem += "_bbref_only"
         _save(combined, out_dir, stem, args.out_format)
