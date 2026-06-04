@@ -621,12 +621,15 @@ def sofa_fetch_game_stats(event_id: int, api_key: str, cache_dir: Path) -> dict:
     Returns dict with home_fga, home_fta, home_tov, home_oreb, home_3pr,
                          away_fga, away_fta, away_tov, away_oreb, away_3pr
     """
-    data = _get(
-        f"{BASE_SOFA}/event/{event_id}/statistics",
-        cache_dir,
-        extra_headers=_sofa_headers(api_key),
-        delay=0.8,
-    )
+    try:
+        data = _get(
+            f"{BASE_SOFA}/event/{event_id}/statistics",
+            cache_dir,
+            extra_headers=_sofa_headers(api_key),
+            delay=0.8,
+        )
+    except Exception:
+        return {}
     if isinstance(data, str):
         return {}
 
