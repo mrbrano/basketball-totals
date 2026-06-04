@@ -106,10 +106,13 @@ LEAGUE_CONFIG = {
     # sofa_season_id : Sofascore internal season ID — update each season via
     #                  --discover-season.  None = blocked (403) on current API plan.
     # season_note    : which season the current sofa_season_id belongs to.
+    # bbref_coverage : True = BBRef publishes boxscores for this league.
+    #                  False = Sofascore-only; BBRef fetch is skipped.
     #
     # ---- Currently ACTIVE (June 2026 playoffs) ----
     "lba": {
         "bbref_slug":      "italy-basket-serie-a",
+        "bbref_coverage":  False,
         "sofa_id":         262,
         "sofa_season_id":  79529,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -119,6 +122,7 @@ LEAGUE_CONFIG = {
     },
     "bsl": {
         "bbref_slug":      "turkey-super-league",
+        "bbref_coverage":  False,
         "sofa_id":         519,
         "sofa_season_id":  81036,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -128,6 +132,7 @@ LEAGUE_CONFIG = {
     },
     "lnb": {
         "bbref_slug":      "france-lnb-pro-a",
+        "bbref_coverage":  False,
         "sofa_id":         156,
         "sofa_season_id":  79100,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -137,6 +142,7 @@ LEAGUE_CONFIG = {
     },
     "greece": {
         "bbref_slug":      "greek-basket-league",
+        "bbref_coverage":  False,
         "sofa_id":         304,
         "sofa_season_id":  83421,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -146,6 +152,7 @@ LEAGUE_CONFIG = {
     },
     "israel": {
         "bbref_slug":      "israel-super-league",
+        "bbref_coverage":  False,
         "sofa_id":         1197,
         "sofa_season_id":  81980,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -155,6 +162,7 @@ LEAGUE_CONFIG = {
     },
     "aba": {
         "bbref_slug":      "aba-adriatic",
+        "bbref_coverage":  False,
         "sofa_id":         235,
         "sofa_season_id":  80150,   # 25/26 confirmed via --discover-season
         "season_note":     "25/26",
@@ -165,6 +173,7 @@ LEAGUE_CONFIG = {
     # ---- OFF-SEASON (resume ≈ October 2026 — set active=True + re-discover) ----
     "euroleague": {
         "bbref_slug":      "euroleague",
+        "bbref_coverage":  True,
         "sofa_id":         138,
         "sofa_season_id":  63971,   # 24/25 — update to 25/26 in Oct 2026
         "season_note":     "24/25",
@@ -174,6 +183,7 @@ LEAGUE_CONFIG = {
     },
     "eurocup": {
         "bbref_slug":      "eurocup",
+        "bbref_coverage":  True,
         "sofa_id":         141,
         "sofa_season_id":  63672,   # 24/25 — update to 25/26 in Oct 2026
         "season_note":     "24/25",
@@ -183,6 +193,7 @@ LEAGUE_CONFIG = {
     },
     "vtb": {
         "bbref_slug":      "vtb-united",
+        "bbref_coverage":  False,
         "sofa_id":         1438,
         "sofa_season_id":  64482,   # 24/25 — update to 25/26 in Oct 2026
         "season_note":     "24/25",
@@ -193,6 +204,7 @@ LEAGUE_CONFIG = {
     # ---- BLOCKED on current RapidAPI plan (403) ----
     "acb": {
         "bbref_slug":      "spain-liga-acb",
+        "bbref_coverage":  False,
         "sofa_id":         264,
         "sofa_season_id":  None,    # 403 Forbidden — RapidAPI plan upgrade required
         "season_note":     None,
@@ -382,11 +394,22 @@ def fetch_bbref_season(league_slug: str, season: int,
     print(f"  {len(sched)} games found.")
 
     rows = []
+    consecutive_404s = 0
     for i, row in sched.iterrows():
         if not row.get("boxscore_url"):
             continue
         print(f"  [{i+1}/{len(sched)}] {row.boxscore_url}", end="\r", flush=True)
-        box = bbref_boxscore(row.boxscore_url, cache_dir, delay=3.5)
+        try:
+            box = bbref_boxscore(row.boxscore_url, cache_dir, delay=3.5)
+        except Exception as exc:
+            if "404" in str(exc):
+                consecutive_404s += 1
+                if consecutive_404s >= 3:
+                    print(f"\n  BBRef has no boxscores for this league — skipping BBRef.")
+                    return pd.DataFrame()
+                continue
+            raise
+        consecutive_404s = 0
         if not box:
             continue
         rows.append({
@@ -984,10 +1007,17 @@ def _fetch_one_league(league_key: str, season: int, api_key: str,
     print(f"League: {cfg['label']}  |  Season: {season}")
     print(f"{'='*60}")
 
-    bbref_df = fetch_bbref_season(cfg["bbref_slug"], season, cache_dir)
-    print(f"BBRef: {len(bbref_df)} games (used for team-name normalisation).")
+    if cfg.get("bbref_coverage", False):
+        bbref_df = fetch_bbref_season(cfg["bbref_slug"], season, cache_dir)
+        print(f"BBRef: {len(bbref_df)} games (used for team-name normalisation).")
+    else:
+        bbref_df = pd.DataFrame()
+        print(f"BBRef: skipped (no coverage for {cfg['label']}) — using Sofascore names.")
 
     if bbref_only:
+        if bbref_df.empty:
+            print(f"  --bbref-only requested but BBRef has no coverage for {cfg['label']}.")
+            return None
         bbref_df["league"] = cfg["label"]
         return bbref_df
 
